@@ -1,0 +1,9 @@
+# Compiled binaries
+src/*.out
+src/cpu_workload
+src/mem_workload
+
+# Python & temp files
+__pycache__/
+*.pyc
+*.tmp
