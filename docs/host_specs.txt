@@ -1,0 +1,8 @@
+=== Host System Specifications ===
+Laptop Model: Lenovo IdeaPad L340
+OS: Microsoft Windows 10 Pro (Lite) 64-bit, Version 10.0.19041 (Build 19041)
+CPU: Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz (4 Physical Cores, 8 Logical Processors)
+Hardware Virtualization (VT-x): Enabled in Firmware (True) & Active in VirtualBox (Blue 'V' icon, no NEM/Green Turtle)
+RAM: 8 GB (8589934592 bytes), 2400 MHz, Micron
+Disk: WDC WD10SPZX-24Z10, 1 TB Mechanical HDD
+Host Tools: Python 3.14.7 (installed), MinGW-w64 g++ (to be installed before Phase 5)
