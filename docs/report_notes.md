@@ -36,22 +36,25 @@
    - برای ثبت دقیق شاخص‌های هسته از `/usr/bin/time -v` و برای ثبت واقعی Swap (به‌جای فیلد صفر `Swaps` در خروجی `time`) از تفاضل `pswpin` و `pswpout` در `/proc/vmstat` استفاده شد.
    - قابلیت `--drop-caches` برای یکسان‌سازی شرایط حافظه پیش از اجرا و دو اسکریپت کوتاه `run_cpu.sh` و `run_mem.sh` برای سهولت آزمایش‌ها و دموی زنده ساخته شدند.
    - در تست ۵۱۲ مگابایتی، ثبت `131,217` خطای Minor Page Fault دقیقاً معادل تعداد صفحات ۴ کیلوبایتی بافر (`512MB / 4KB = 131,072`) به‌علاوه سربار اندک برنامه است که عملکرد واقعی Demand Paging را تأیید می‌کند.
+---
+
+## فاز ۳: یافته‌های آزمایش‌های تخصیص منابع و هشدارهای ایمنی
+
+### سری A (تخصیص CPU: تعداد ۱، ۲ و ۴ هسته مجازی با رم ثابت `1536 MB` و ماتریس `1500×1500`)
+* **مقیاس‌پذیری با افزایش هسته (تطابق تعداد نخ با تعداد هسته مجازی):** با افزایش هم‌زمان هسته و نخ از ۱ به ۲ و سپس ۴، میانگین زمان اجرا از `2.13` ثانیه (مصرف پردازنده `98.8%`) به `1.17` ثانیه (مصرف `196.6%` و سرعت‌افزایی `1.82` برابر با راندمان `91%`) و در نهایت به `0.68` ثانیه (مصرف `383.8%` و سرعت‌افزایی `3.11` برابر با راندمان `78%`) کاهش یافت.
+* **افت کارایی بر اثر بیش‌تخصیصی نخ (`vcpu2_t4` در مقایسه با `vcpu2_t2`):** اجرای ۴ نخ روی ۲ هسته مجازی باعث `18%` کندی بیشتر (`1.38` ثانیه در برابر `1.17` ثانیه) و افزایش `2.3` برابری انحراف معیار شد؛ دلیل این افت، سربار تعویض زمینه (Context Switch)، آلودگی کش L1/L2 و انتظار برای آخرین نخ در مرحله پایان (Join) است.
+* **رقابت زمان‌بندی میزبان در حالت ۴ هسته (`4 vCPU` برابر با کل هسته‌های فیزیکی لپ‌تاپ):** در اجراهای ۱ نخی و ۲ نخی روی ۴ هسته مجازی، زمان اجرا و نوسان افزایش یافت (انحراف معیار `vcpu4_t2` حدود ۵ برابر شد و به `0.16` ثانیه رسید و اجرای اول تا `1.59` ثانیه بالا رفت). دلیل این رفتار، نداشتن هسته آزاد اختصاصی برای ویندوز و VirtualBox، جابه‌جایی نخ بین هسته‌ها در زمان‌بندی دولایه (سرد شدن کش L1/L2) و کاهش سقف فرکانس توربو هنگام فعال شدن هر ۴ هسته است.
+
+### سری B (تخصیص RAM: پله‌های `2048`، `1536` و `1024 MB` با `2 vCPU` ثابت و `--drop-caches`)
+* **پرتگاه غیرخطی حافظه و Thrashing (آزمایش `seq 1050 MB` با ۲ دور):** کاهش رم از `2048 MB` (میانگین `0.98` ثانیه، بدون Swap) به `1536 MB` (میانگین `0.97` ثانیه، بدون Swap) هیچ افتی ایجاد نکرد؛ اما کاهش به `1024 MB` باعث جهش ناگهانی `78` برابری زمان اجرا به `76.33` ثانیه و جهش حدود `200` برابری تأخیر هر دسترسی (از `10.39` به `2075.75` نانوثانیه) شد.
+* **سقوط مصرف پردازنده به `5.7%` (قفل شدن روی I/O Wait):** در پله ۱ گیگابایت، مصرف CPU از بازه `72%` تا `89%` به `5.7%` سقوط کرد؛ زیرا بیش از `94%` زمان اجرا صرف انتظار برای خواندن و نوشتن صفحات روی هارد مکانیکی (HDD) شد (به‌طور میانگین `537,050` صفحه خوانده‌شده معادل `2.05 GB` و `618,461` صفحه نوشته‌شده معادل `2.36 GB`، یعنی حدود `4.4 GB` ترافیک Swap در هر اجرا).
+* **تأیید تجربی مکانیزم Swap Readahead لینوکس:** تقسیم میانگین صفحات `swap_in` بر میانگین `Major Page Fault` (عدد `537,050` تقسیم بر `67,845`) برابر با `7.9` است؛ این نشان می‌دهد کرنل لینوکس در هر خطای صفحه اصلی حدود ۸ صفحه متوالی را به‌صورت پیش‌دستانه از دیسک خوانده است.
+* **سقف فیزیکی `Max RSS` و اثبات Thrashing:** با وجود ثابت بودن حجم درخواستی برنامه (`1050 MB`)، مقدار `Max RSS` در پله ۱ گیگابایت از `1053.5 MB` به `768.5 MB` محدود شد؛ زیرا از کل رم قابل استفاده مهمان (`961 MiB`) حدود `193 MB` در اختیار کرنل و سرویس SSH است و باقی‌مانده (`285 MB`) مدام بین رم و دیسک جابه‌جا می‌شود.
+* **سربار اولیه نگاشت EPT و شکاف معنایی (VMM Semantic Gap):** در اولین اجرای پس از هر بوت جدید VM، زمان اجرا به‌طور معناداری بیشتر از اجراهای دوم و سوم بود (`1.58` در برابر `0.67` ثانیه در `seq1050` و `0.43` در برابر `0.20` ثانیه در `strided512` وقتی اول اجرا شد)؛ دلیل آن تخصیص درخواستی صفحات از میزبان و ثبت اولیه در جدول EPT است. پس از پایان برنامه نیز به دلیل شکاف معنایی VMM، رم ویندوز در Task Manager تا زمان خاموش شدن کامل VM بالا باقی می‌ماند.
+* **آزمایش کنترل `strided 512 MB`:** تأخیر هر دسترسی در هر سه پله رم در بازه `25` تا `38` نانوثانیه و با `Swap = 0` باقی ماند؛ این ثابت می‌کند تا زمانی که مجموعه کاری در رم جا می‌شود، کاهش کل رم VM اثری بر سرعت ترجمه آدرس (TLB و EPT) ندارد.
+
+### هشدارهای ایمنی سخت‌افزاری (حیاتی برای HDD و رم `8 GB` میزبان)
+* **هشدار ۱ (ممنوعیت اجرای الگوی `strided` حجیم در وضعیت Swap روی HDD):** روی رم `1024 MB` هرگز برنامه `mem_workload` را با الگوی `strided` و حجم `1000 MB` یا بیشتر اجرا نکنید. پرش‌های ۴ مگابایتی، پیش‌خوانی ترتیبی Swap لینوکس را بی‌اثر کرده و باعث قفل شدن هارد مکانیکی برای ده‌ها دقیقه می‌شود. برای نمایش Swap و Thrashing فقط از الگوی `seq` (حداکثر ۲ دور) استفاده کنید و الگوی `strided` را به حجم حداکثر `512 MB` محدود نگه دارید.
+* **هشدار ۲ (سقف رم ماشین مجازی روی میزبان `8 GB`):** برای جلوگیری از Swap شدن خود سیستم‌عامل میزبان (ویندوز) روی هارد مکانیکی، در تمام آزمایش‌های سنگین سقف رم ماشین مجازی را حداکثر `2048 MB` نگه دارید.
 
 </div>
-
-## Phase 3: Resource Allocation Findings & Critical Safety Warnings
-### Series A (CPU Allocation: 1, 2, 4 vCPUs | Fixed RAM: 1536 MB)
-- 1 vCPU -> 2 vCPUs -> 4 vCPUs (matching thread count): 2.13s (99% CPU) -> 1.17s (197% CPU, 1.82x) -> 0.68s (384% CPU, 3.11x).
-- Thread oversubscription (vcpu2_t4): 4 threads on 2 vCPUs ran 18% slower than 2 threads (1.38s vs 1.17s) with 2.3x higher StdDev due to context switching, cache pollution, and join straggler effects.
-- Host scheduling contention (4 vCPUs = all 4 physical host cores): 1-thread and 2-thread runs showed higher latency and variance (vcpu4_t2 StdDev jumped to 0.16s) due to Windows host contention, two-level scheduling migration (cold cache), and multi-core Turbo/Thermal limits.
-
-### Series B (RAM Allocation: 2048, 1536, 1024 MB | Fixed CPU: 2 vCPUs)
-- Memory Cliff & Thrashing (seq 1050 MB, 2 passes): 2048 MB (0.98s, 0 swap) and 1536 MB (0.97s, 0 swap) performed identically; dropping to 1024 MB caused a 78x total slowdown (76.33s) and 200x per-op latency jump (10.39 -> 2075.75 ns/op).
-- I/O Wait collapse: CPU utilization dropped from 72%-89% down to 5.7% under 1 GB RAM because ~94% of execution time was spent waiting on mechanical HDD swap I/O (~2.05 GB swap-in + ~2.36 GB swap-out per run; ~7.9 pages per major fault confirming Linux swap readahead).
-- Physical RSS ceiling: Max RSS capped at 768.5 MB (out of 961 MiB guest RAM), confirming continuous page eviction/thrashing.
-- EPT first-touch overhead & VMM Semantic Gap: First run after a fresh VM boot consistently showed extra initialization overhead (e.g., 1.58s vs 0.67s on seq1050; 0.43s vs 0.20s on strided512 when run first) due to on-demand host allocation and initial EPT mapping; subsequent runs stayed fast and Windows Task Manager RAM remained elevated because VBox retains allocated guest pages until poweroff.
-- Control test (strided 512 MB): Per-op latency remained ~25-38 ns/op across all three RAM tiers with zero swap, confirming total VM RAM does not impact TLB/EPT latency while the working set fits in memory.
-
-### [WARNING] Critical Hardware Safety Rules (HDD & 8 GB Host RAM)
-- [WARNING 1 - Never Run Large Strided Workload Under Swap on HDD]: Under 1024 MB VM RAM, NEVER run mem_workload with `strided` pattern at >= 1000 MB. Random 4 MB jumps defeat Linux swap readahead and cause severe mechanical HDD seek thrashing that can freeze the system for tens of minutes. Always use `seq` (max 2 passes) for swap/thrashing demos, and limit `strided` to <= 512 MB (in-RAM control test).
-- [WARNING 2 - Host RAM Ceiling]: On this 8 GB RAM Windows host, keep VM RAM <= 2048 MB during heavy benchmarks so the Windows host itself never enters swap thrashing on the HDD.
