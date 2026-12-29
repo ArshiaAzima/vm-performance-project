@@ -31,6 +31,17 @@ def get_meminfo_mb():
     return round(mem_total, 1), round(mem_avail, 1), round(swap_total - swap_free, 1)
 
 
+
+def get_proc_stat_cpu():
+    """Read aggregate CPU ticks (user, nice, sys, idle, iowait, irq, softirq, steal) from /proc/stat."""
+    with open("/proc/stat", "r", encoding="utf-8") as f:
+        parts = f.readline().split()
+    ticks = [int(x) for x in parts[1:9]]
+    total = sum(ticks)
+    iowait = ticks[4]
+    steal = ticks[7]
+    return total, iowait, steal
+
 def get_vmstat_swap():
     pswpin, pswpout = 0, 0
     with open("/proc/vmstat", "r", encoding="utf-8") as f:
@@ -146,6 +157,7 @@ def main():
 
         mem_total_mb, mem_avail_mb, swap_used_mb = get_meminfo_mb()
         sw_in_0, sw_out_0 = get_vmstat_swap()
+        cpu_tot_0, cpu_iow_0, cpu_stl_0 = get_proc_stat_cpu()
 
         with tempfile.NamedTemporaryFile(mode="r+", delete=False) as tf:
             time_file = tf.name
@@ -164,6 +176,10 @@ def main():
                 os.remove(time_file)
 
         sw_in_1, sw_out_1 = get_vmstat_swap()
+        cpu_tot_1, cpu_iow_1, cpu_stl_1 = get_proc_stat_cpu()
+        d_tot = max(1, cpu_tot_1 - cpu_tot_0)
+        iowait_pct = round(100.0 * (cpu_iow_1 - cpu_iow_0) / d_tot, 2)
+        steal_pct = round(100.0 * (cpu_stl_1 - cpu_stl_0) / d_tot, 2)
         t_metrics = parse_time_v(time_text)
         kv = parse_kv_output(proc.stdout)
 
@@ -196,6 +212,8 @@ def main():
             "swap_out_pages": sw_out_1 - sw_out_0,
             "vol_ctx": t_metrics["vol_ctx"],
             "invol_ctx": t_metrics["invol_ctx"],
+            "iowait_pct": iowait_pct,
+            "steal_pct": steal_pct,
             "checksum": kv.get("CHECKSUM", ""),
         }
         rows.append(row)
@@ -207,7 +225,7 @@ def main():
             f"  Run {run_idx}/{args.runs}: "
             f"workload={row['workload_sec']:.4f}s | wall={row['wall_sec']:.2f}s | "
             f"CPU={row['cpu_pct']:.0f}% | MaxRSS={row['max_rss_mb']:.1f}MB | "
-            f"PF(min/maj)={row['minor_pf']}/{row['major_pf']}{extra_info}"
+            f"PF(min/maj)={row['minor_pf']}/{row['major_pf']} | steal={row['steal_pct']:.1f}%{extra_info}"
         )
 
     # Print statistical summary
@@ -221,6 +239,8 @@ def main():
     print(f"  CPU Util      : {cpu_mean:.1f} +/- {cpu_std:.1f} %")
     print(f"  Max RSS       : {rss_mean:.1f} +/- {rss_std:.1f} MB")
     print(f"  Major PF      : {maj_mean:.1f} +/- {maj_std:.1f}")
+    stl_mean, stl_std = summarize([r["steal_pct"] for r in rows])
+    print(f"  Steal Time    : {stl_mean:.2f} +/- {stl_std:.2f} %")
     if args.mode == "mem":
         ns_mean, ns_std = summarize([r["ns_per_op"] for r in rows])
         sw_in_mean, _ = summarize([r["swap_in_pages"] for r in rows])
