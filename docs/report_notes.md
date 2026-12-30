@@ -77,3 +77,27 @@
 * **تفاوت `Memory Stall` با `I/O Wait`:** برخلاف Swap فاز ۳ که مصرف CPU به `5.7%` سقوط کرد، در رقابت رم مصرف CPU به `96.6%` رسید؛ زیرا هسته پردازنده هنگام انتظار برای کنترلر رم متوقف می‌ماند اما از زمان‌بند خارج نمی‌شود.
 
 </div>
+
+---
+
+## Phase 5: Host vs. Guest Performance & Resource Visibility Comparison
+
+### 1. Methodology & Experimental Controls (Non-Virtualization Confounders)
+- **Native Compiler & Avoiding Nested Virtualization:** Compiled identical `cpu_workload.cpp` and `mem_workload.cpp` natively on Windows 10 Pro Lite using `MinGW-w64 GCC 16.2.0 (UCRT/POSIX)` with identical flags (`-O2 -std=c++17`), explicitly avoiding `WSL2` (which runs inside a Hyper-V VM and would invalidate a bare-metal baseline).
+- **Compiler/Runtime Difference Acknowledged:** Ubuntu Guest used `GCC 13.3.0 (glibc)` whereas Windows Host used `GCC 16.2.0 (UCRT)` — documented as a real-world non-virtualization factor.
+- **Windows 10 Lite Monitoring (`psutil 7.2.2`):** Used Python `psutil` instead of Windows Performance Counters (which may be stripped in Lite builds).
+- **Cross-OS Metric Alignment:** `host_benchmark.py` recorded both `ProcCPU` (sum of user+sys time / wall time, matching Linux `/usr/bin/time -v` `%CPU` scale) alongside `HostCPU`, and used `peak_wset` (Windows kernel Peak Working Set) to match Linux `MaxRSS` (`55.1 MB` CPU and `515.3–515.4 MB` MEM on both OSes).
+
+### 2. Dimension 1: Native Host vs. Guest VM Execution (`data/phase5_host_native.csv`, 25 runs)
+- **CPU 1-Thread (`1500x1500`):** Host `2.0880 +/- 0.1593s` vs Guest (`1 vCPU`) `2.1288 +/- 0.0541s` -> **`+2.0%` overhead** (near-native under Intel VT-x).
+- **CPU 2-Thread (`1500x1500`):** Host `1.1103 +/- 0.0302s` vs Guest (`2 vCPU`, Phase 3) `1.1684 +/- 0.0343s` -> **`+5.2%` overhead**.
+- **CPU 4-Thread (`1500x1500`):** Host `1.0897 +/- 0.0541s` (`ProcCPU 364.6%`, `HostCPU 61.8%`) vs Guest (`4 vCPU`) **`0.6841 +/- 0.0593s`** (`0.63x` — Guest faster!). Proves that Host/Guest gaps are NOT purely virtualization overhead: consecutive back-to-back native runs pushed the 15W TDP laptop CPU (`i7-8565U`) into sustained power/thermal throttling (`PL1`), compounded by ~11% Windows background CPU noise (`HostCPU 23.4%` vs `12.5%` theoretical during 1T) and SMT scheduling contention.
+- **Memory Sequential (`512 MB seq, 5 passes`):** Host `0.4838s` (`9.43 +/- 0.19 ns/op`) vs Guest `0.6268s` (`9.70 +/- 0.31 ns/op`) -> **`+2.9%` access latency overhead** (total time gap mostly due to `--drop-caches` and `INIT_SEC` EPT population).
+- **Memory Strided (`512 MB strided, 20 passes`):** Host `0.1262s` (`16.95 ns/op`, steady `~15.4 ns/op`) vs Guest `0.2210s` (`30.29 ns/op`, steady `~22.1 ns/op`) -> **`+43%` to `+79%` latency overhead** — pure hardware virtualization cost from 2D page-table walks (`Guest PT x Host EPT`) on every TLB miss.
+
+### 3. Dimension 2: Synchronized Host vs. Guest Resource Reporting (`phase5_host_monitor.csv` & `phase5_guest_monitor.csv`)
+- **CPU Scale & VMM Overhead (`VirtualBoxVM.exe`):**
+  - During 2-thread `cpu_active`: Guest reported `100.0%` (2/2 vCPUs), while Host reported `25.5%` on total 8-logical-CPU scale (`2/8 = 25%`) and `204.1%` raw process CPU (`+4.1%` VMM helper/timer/VM-Exit overhead).
+  - During 1-thread `mem_active`: Guest reported `50.0%` (max `51.9%`), while Host reported `12.3–13.1%` host-scale and up to `111.2%` raw process CPU (`+11.2%` VMM overhead during EPT page mapping).
+- **Ring-0 Kernel Allocation (`VBoxSup.sys`) vs. Process Monitors:** During `mem_active`, Guest RAM jumped `+503.4 MB` (`324.9 -> 828.3 MB`) and total Windows `HostRAM` jumped identically by `+502.9 MB` (`5854.0 -> 6356.9 MB`), yet `VirtualBoxVM.exe` process RSS/Private remained completely flat (`132.1 / 88.6 MB`) because VirtualBox allocates guest physical RAM in Ring-0 driver-locked kernel memory invisible to process-level monitors.
+- **VMM Semantic Gap (Post-Workload Retention):** In `idle_after`, Guest RAM immediately returned to baseline (`329.6 MB`, `+4.7 MB`), while Windows `HostRAM` remained elevated at `6142.6 MB` avg (`+288.6 MB` above `idle_before`), confirming that freeing guest memory does not automatically release host-mapped pages back to Windows without memory ballooning (the partial dip from `6356.9` to `6142.6 MB` reflects Windows' own memory compression/trimming of background host apps, not VMM page reclamation).
