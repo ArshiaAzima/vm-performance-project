@@ -4,6 +4,7 @@ import csv
 import datetime
 import statistics
 import subprocess
+import sys
 import threading
 import time
 
@@ -33,7 +34,7 @@ def read_mem_mb():
 
 
 def main():
-    out_csv = "data/phase5_guest_monitor.csv"
+    out_csv = sys.argv[1] if len(sys.argv) > 1 else "data/phase5_guest_monitor.csv"
     state = {"phase": "idle_before", "running": True}
     rows = []
     t_start = time.perf_counter()
